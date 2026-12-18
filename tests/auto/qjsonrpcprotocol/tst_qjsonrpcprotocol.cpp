@@ -100,6 +100,10 @@ private slots:
 
     void testHttpMessagesBrokenInputs_data();
     void testHttpMessagesBrokenInputs();
+    void testHttpMessagesOversizedHeader_data();
+    void testHttpMessagesOversizedHeader();
+    void testHttpMessagesNonPositiveHeaderLimit_data();
+    void testHttpMessagesNonPositiveHeaderLimit();
 
     void badResponses();
 
@@ -682,6 +686,67 @@ void tst_QJsonRpcProtocol::testHttpMessagesBrokenInputs()
 
     parser.receiveData(input);
     QCOMPARE(warnings > 0, shouldWarn);
+}
+
+void tst_QJsonRpcProtocol::testHttpMessagesOversizedHeader_data()
+{
+    QTest::addColumn<QByteArray>("header");
+
+    QTest::newRow("long-value") << "X-Long: " + QByteArray(1000, 'a') + "\r\n";
+    QTest::newRow("long-field") << QByteArray(1000, 'a') + ": value\r\n";
+    QTest::newRow("no-line-end") << "X-Long: " + QByteArray(1000, 'a');
+}
+
+void tst_QJsonRpcProtocol::testHttpMessagesOversizedHeader()
+{
+    QFETCH(QByteArray, header);
+
+    int warnings = 0;
+    QList<QByteArray> fields;
+    QList<QByteArray> bodies;
+    QHttpMessageStreamParser parser(
+            [&](const QByteArray &field, const QByteArray &) { fields.append(field); },
+            [&](const QByteArray &body) { bodies.append(body); },
+            [&](QtMsgType, const QString &) { ++warnings; });
+    parser.setMaxHeaderLength(100);
+
+    // Deliver in small pieces to also cover headers spanning multiple chunks.
+    QByteArray input = header;
+    if (!input.endsWith('\n'))
+        input += "\r\n";
+    input += "Content-Length: 2\r\n\r\n{}";
+    for (qsizetype i = 0; i < input.size(); i += 7)
+        parser.receiveData(QByteArrayView(input).mid(i, 7));
+
+    QCOMPARE(warnings, 1);
+    QCOMPARE(fields, QList<QByteArray>{ "Content-Length" });
+    QCOMPARE(bodies, QList<QByteArray>{ "{}" });
+}
+
+void tst_QJsonRpcProtocol::testHttpMessagesNonPositiveHeaderLimit_data()
+{
+    QTest::addColumn<int>("limit");
+    QTest::newRow("zero") << 0;
+    QTest::newRow("negative") << -1;
+}
+
+void tst_QJsonRpcProtocol::testHttpMessagesNonPositiveHeaderLimit()
+{
+    QFETCH(int, limit);
+
+    int warnings = 0;
+    QList<QByteArray> fields;
+    QHttpMessageStreamParser parser(
+            [&](const QByteArray &field, const QByteArray &) { fields.append(field); },
+            [](const QByteArray &) {},
+            [&](QtMsgType, const QString &) { ++warnings; });
+    parser.setMaxHeaderLength(limit);
+    QCOMPARE(warnings, 1);
+
+    // The default limit applies, so ordinary headers are still accepted.
+    parser.receiveData("Content-Length: 2\r\n\r\n{}");
+    QCOMPARE(warnings, 1);
+    QCOMPARE(fields, QList<QByteArray>{ "Content-Length" });
 }
 
 void SumHandler::handleRequest(const QJsonRpcProtocol::Request &request,

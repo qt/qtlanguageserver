@@ -102,7 +102,7 @@ void QHttpMessageStreamParser::receiveData(QByteArrayView data)
                 char c = data.at(dataPos);
                 switch (c) {
                 case lf:
-                    m_currentHeaderField.append(data.mid(0, dataPos));
+                    appendHeaderData(m_currentHeaderField, data.mid(0, dataPos));
                     errorMessage(
                             QtWarningMsg,
                             u"Unexpected carriage return without newline in unterminated header %1"_s
@@ -114,7 +114,7 @@ void QHttpMessageStreamParser::receiveData(QByteArrayView data)
                     break;
                 case cr:
                     m_state = State::AfterCr;
-                    m_currentHeaderField.append(data.mid(0, dataPos));
+                    appendHeaderData(m_currentHeaderField, data.mid(0, dataPos));
                     errorMessage(QtWarningMsg,
                                  u"Newline before colon in header %1"_s.arg(
                                          QString::fromUtf8(m_currentHeaderField)));
@@ -122,7 +122,7 @@ void QHttpMessageStreamParser::receiveData(QByteArrayView data)
                     ++dataPos;
                     break;
                 case colon:
-                    m_currentHeaderField.append(data.mid(0, dataPos));
+                    appendHeaderData(m_currentHeaderField, data.mid(0, dataPos));
                     m_state = State::HeaderValueSpace;
                     ++dataPos;
                     advance();
@@ -133,7 +133,7 @@ void QHttpMessageStreamParser::receiveData(QByteArrayView data)
                     Q_FALLTHROUGH();
                 default:
                     if (++dataPos == data.size()) {
-                        m_currentHeaderField.append(data);
+                        appendHeaderData(m_currentHeaderField, data);
                         return;
                     }
                     break;
@@ -158,7 +158,7 @@ void QHttpMessageStreamParser::receiveData(QByteArrayView data)
                 char c = data.at(dataPos);
                 switch (c) {
                 case lf:
-                    m_currentHeaderValue.append(data.mid(0, dataPos));
+                    appendHeaderData(m_currentHeaderValue, data.mid(0, dataPos));
                     errorMessage(QtWarningMsg,
                                  QStringLiteral("Unexpected newline without preceding "
                                                 "carriage return in header %1")
@@ -169,14 +169,14 @@ void QHttpMessageStreamParser::receiveData(QByteArrayView data)
                     ++dataPos;
                     break;
                 case cr:
-                    m_currentHeaderValue.append(data.mid(0, dataPos));
+                    appendHeaderData(m_currentHeaderValue, data.mid(0, dataPos));
                     m_state = State::AfterCr;
                     advance();
                     ++dataPos;
                     break;
                 default:
                     if (++dataPos == data.size()) {
-                        m_currentHeaderValue.append(data);
+                        appendHeaderData(m_currentHeaderValue, data);
                         return;
                     }
                     break;
@@ -303,11 +303,27 @@ void QHttpMessageStreamParser::receiveData(QByteArrayView data)
     }
 }
 
+void QHttpMessageStreamParser::appendHeaderData(QByteArray &target, QByteArrayView data)
+{
+    const qsizetype room = qsizetype(m_maxHeaderLength) - target.size();
+    if (room > 0)
+        target.append(data.first(std::min(room, data.size())));
+}
+
 void QHttpMessageStreamParser::callHasHeader()
 {
     static const QByteArray s_contentLengthFieldName = "Content-Length";
     if (m_currentHeaderField.isEmpty() && m_currentHeaderValue.isEmpty())
         return;
+    if (m_currentHeaderField.size() >= m_maxHeaderLength
+            || m_currentHeaderValue.size() >= m_maxHeaderLength) {
+        errorMessage(QtWarningMsg,
+                     u"Header reaches the maximum allowed size %1, ignoring it"_s.arg(
+                             m_maxHeaderLength));
+        m_currentHeaderField.clear();
+        m_currentHeaderValue.clear();
+        return;
+    }
     QByteArray field = m_currentHeaderField;
     QByteArray value = m_currentHeaderValue;
     m_currentHeaderField.clear();
@@ -379,6 +395,26 @@ void QHttpMessageStreamParser::setMaxContentLength(int maxSize)
         errorMessage(QtWarningMsg, u"Negative maximum content length, clamping to zero"_s);
 
     m_maxContentLength = std::clamp(maxSize, 0, std::numeric_limits<int>::max());
+}
+
+/*!
+    * \internal
+    * \brief Sets the maximum allowed size of a header field name or header value.
+    *
+    * A header whose name or value reaches this size is reported as an error and not passed to
+    * the header handler. At most this many bytes of a header are kept in memory.
+    * \param maxSize Size in bytes that a header name or value must stay below. A limit of zero
+    * is meaningless, so values that are not positive reset the limit to the default of 64 KiB.
+    */
+void QHttpMessageStreamParser::setMaxHeaderLength(int maxSize)
+{
+    if (maxSize <= 0) {
+        errorMessage(QtWarningMsg, u"Non-positive maximum header length, using the default"_s);
+        m_maxHeaderLength = DefaultMaxHeaderLength;
+        return;
+    }
+
+    m_maxHeaderLength = maxSize;
 }
 
 QT_END_NAMESPACE
