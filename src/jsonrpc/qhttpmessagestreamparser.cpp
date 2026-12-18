@@ -14,7 +14,19 @@ using namespace Qt::StringLiterals;
  * \class QHttpMessageStreamParser
  * \brief Decodes a stream of headers and payloads encoded according to rfc2616 (HTTP/1.1)
  *
- * It complains about invalid sequences, but is quite permissive in accepting them
+ * It complains about invalid sequences, but is quite permissive in accepting them.
+ *
+ * The parser never fails permanently: after invalid input it reports the problem through the
+ * error handler and resynchronizes on the following data. It is therefore safe to feed it
+ * arbitrary bytes, as long as the limits are set appropriately for the use case: the size of
+ * a single header field or value (setMaxHeaderLength()) and the size of a body
+ * (setMaxContentLength()) are bounded; in BUFFERED mode the memory used is bounded by the sum
+ * of those limits.
+ *
+ * \warning The parser only handles the framing. It does not validate the contents of headers or
+ * bodies. The handlers receive them unchecked and have to treat them as untrusted data when
+ * the stream originates from an untrusted source. Be aware that the handlers are called for
+ * data that was reported as erroneous, too.
  */
 
 QHttpMessageStreamParser::QHttpMessageStreamParser(
