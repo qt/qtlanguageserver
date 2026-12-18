@@ -54,8 +54,10 @@ public:
     State state() const { return m_state; }
 
     void setMaxContentLength(int maxSize);
+    void setMaxHeaderLength(int maxSize);
 
 private:
+    void appendHeaderData(QByteArray &target, QByteArrayView data);
     void callHasHeader();
     void callHasBody();
     void errorMessage(QtMsgType error, const QString &msg);
@@ -69,6 +71,8 @@ private:
     QByteArray m_currentPacket;
 
     int m_maxContentLength = std::numeric_limits<int>::max();
+    static constexpr int DefaultMaxHeaderLength = 64 * 1024;
+    int m_maxHeaderLength = DefaultMaxHeaderLength;
     State m_state = State::PreHeader;
     int m_contentSize = -1;
     int m_currentPacketSize = 0;
